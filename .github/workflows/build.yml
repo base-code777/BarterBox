@@ -1,0 +1,92 @@
+name: Build APK & Deploy Web App
+
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+
+      - name: Unzip project files
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found $ZIP_FILE, extracting..."
+            unzip -o "$ZIP_FILE"
+          fi
+
+
+      - name: Locate package.json
+        id: locate
+        run: |
+          PKG_PATH=$(find . -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+          if [ -z "$PKG_PATH" ]; then
+            echo "Error: package.json not found!"
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$PKG_PATH")
+          echo "project_dir=$PROJECT_DIR" >> $GITHUB_OUTPUT
+
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+
+      - name: Install dependencies & add Android platform
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        run: |
+          npm install
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+
+      - name: Build Debug APK
+        working-directory: ${{ steps.locate.outputs.project_dir }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BarterBox-APK
+          path: ${{ steps.locate.outputs.project_dir }}/android/app/build/outputs/apk/debug/*.apk
+
+
+      - name: Upload Web App for GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ steps.locate.outputs.project_dir }}/www
+
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
